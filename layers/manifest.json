@@ -1,0 +1,22 @@
+{
+ "crop": [
+  520,
+  20,
+  1080,
+  880
+ ],
+ "size": [
+  560,
+  860
+ ],
+ "variants": [
+  "base",
+  "blink",
+  "mouth1",
+  "mouth2",
+  "mouth3",
+  "smile",
+  "surprise"
+ ],
+ "note": "Variants are full-sprite PNGs with alpha; breathing/sway/tilt phases are derived in the pet process at load time."
+}

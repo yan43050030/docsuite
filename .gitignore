@@ -1,0 +1,22 @@
+# runtime state / logs
+active.flag
+*.log
+__pycache__/
+*.pyc
+
+# bundled dependencies (install locally, see README)
+libs/
+
+# voice models (download per models/README.md)
+models/*.tar.bz2
+models/sherpa-onnx-*/
+
+# scratch / test artefacts
+frames-tmp*/
+bench.txt
+test-result.txt
+test-gate-result.txt
+voice-devices.txt
+*.bak
+test-audio/
+pet-frames*.zip
