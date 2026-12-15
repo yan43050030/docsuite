@@ -97,9 +97,10 @@ def _wrap(fn):
 
 def build_menu(actions, snap):
     """actions: dict of zero-arg callables with keys toggle_show,
-    toggle_voice, quit, plus mic_select(idx_or_None), set_size(px)
-    (one-arg callables). snap: snapshot dict with keys hidden, voice,
-    mic_device, devices [(idx, name)], default_in, size, quiet_str.
+    toggle_voice, toggle_sound, quit, plus mic_select(idx_or_None),
+    set_size(px) (one-arg callables). snap: snapshot dict with keys
+    hidden, voice, sound, mic_device, devices [(idx, name)],
+    default_in, size, quiet_str.
     Returns a pystray.Menu (not yet attached to a running icon)."""
     import pystray
     mic_items = [pystray.MenuItem(
@@ -121,6 +122,8 @@ def build_menu(actions, snap):
                          _wrap(actions["toggle_show"])),
         pystray.MenuItem("语音唤醒", _wrap(actions["toggle_voice"]),
                          checked=_chk(snap.get("voice"))),
+        pystray.MenuItem("声音", _wrap(actions["toggle_sound"]),
+                         checked=_chk(snap.get("sound"))),
         pystray.MenuItem("麦克风", pystray.Menu(*mic_items)),
         pystray.MenuItem("大小", pystray.Menu(*size_items)),
         pystray.MenuItem("免打扰时段 %s" % snap.get("quiet_str", ""),
@@ -145,7 +148,8 @@ class PetTray:
         self.icon = pystray.Icon(
             "sunny-pet", make_icon_image(base_img, "off"),
             "Sunny桌宠", menu=build_menu(actions, {
-                "hidden": False, "voice": True, "mic_device": None,
+                "hidden": False, "voice": True, "sound": False,
+                "mic_device": None,
                 "devices": [], "default_in": None, "size": 320,
                 "quiet_str": ""}))
 

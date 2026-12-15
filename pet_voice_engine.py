@@ -12,14 +12,14 @@
 #                 fresh  -> play voice\wake-ack.mp3       ("wo zai ne...")
 #                 stale  -> play voice\wake-ack-away.mp3  (Sunny away,
 #                          request will be marked queued)
-#   RECORD    - record Jack's utterance; 0.8 s of silence ends it
+#   RECORD    - record Jack's utterance; 1.5 s of silence ends it
 #               (energy VAD, max 30 s).
 #   DELIVER   - local streaming-ASR transcription + always save the raw
 #               wav next to the request (Jack approved sending the
 #               recording to Sunny; cloud transcription is authoritative
 #               when the local one fails -> "local_asr_failed: yes").
 #               Writes D:\sunny\voice-inbox\req-<ts>.txt (+ .wav).
-#   WAIT_ANS  - poll every 0.7 s for ans-<ts>.mp3; play it, delete the
+#   WAIT_ANS  - poll every 2 s for ans-<ts>.mp3; play it, delete the
 #               req/ans files, then enter SESSION.
 #   SESSION   - 180 s continuous-conversation window: no wake word
 #               needed; VAD voice onset starts a new RECORD round.
@@ -61,7 +61,7 @@ INBOX = r"D:\sunny\voice-inbox"
 FLAG = os.path.join(BASE, "active.flag")
 FLAG_TTL = 60
 SESSION_WINDOW = 180              # seconds of continuous-conversation mode
-SILENCE_END = 0.8                 # seconds of silence that end an utterance
+SILENCE_END = 1.5                 # seconds of silence that end an utterance
 MAX_UTTER = 30                    # seconds, hard cap per utterance
 ANS_WAIT_CAP = 600                # give up waiting for an answer after 10 min
 QUIET_ANS_CAP = 1800              # quiet hours: wait up to 30 min for a click
@@ -158,6 +158,22 @@ def in_quiet_hours(when=None, qh=None):
     if start < end:
         return start <= cur < end
     return cur >= start or cur < end
+
+
+def sound_on():
+    """Master sound-output switch (pet-config.json "sound").
+    Default OFF (Jack, 2026-12-15): the pet plays nothing aloud
+    unless he turns sound on in the tray menu. Read fresh from the
+    config file on every call, so toggling takes effect at once."""
+    return bool(load_pet_config().get("sound", False))
+
+
+def silent_now():
+    """True when nothing may be played aloud right now: the sound
+    switch is off, or we are inside quiet hours. Silent mode reuses
+    the quiet-hours flow: bubble + tray flash, no wake ack sound,
+    answers held until Jack clicks the pet to play them."""
+    return in_quiet_hours() or not sound_on()
 
 
 def list_input_devices():
@@ -595,7 +611,7 @@ class VoiceEngine:
         (interruptible by click). Quiet hours: emit answer_ready and
         wait until the UI reports the click-play via answer_played().
         Returns True if the round completed with an answer."""
-        quiet = in_quiet_hours()
+        quiet = silent_now()
         ans_mp3 = os.path.join(INBOX, "ans-%s.mp3" % ts)
         self.emit("state", "thinking")
         self.emit("say", "等 Sunny 回答…")
@@ -609,10 +625,10 @@ class VoiceEngine:
                         announced = True
                         self.emit("answer_ready", ts)
                         self.emit("say", "有回复啦，点桌宠就能听")
-                        log("quiet hours: answer %s held for click" % ts)
+                        log("silent mode: answer %s held for click" % ts)
                     ack = self._ans_acks.setdefault(ts, threading.Event())
                     if ack.wait(0.5):
-                        log("quiet hours: answer %s played by click" % ts)
+                        log("silent mode: answer %s played by click" % ts)
                         return True
                     continue
                 time.sleep(0.3)   # let the writer finish
@@ -621,7 +637,7 @@ class VoiceEngine:
                 self._cleanup(ts, wav_path)
                 log("answer played for req-%s (completed=%s)" % (ts, done))
                 return True
-            time.sleep(0.7)
+            time.sleep(1 if quiet else 2)
         self._cleanup(ts, wav_path)
         log("answer wait timed out for req-%s" % ts)
         return False
@@ -637,11 +653,11 @@ class VoiceEngine:
         present = sunny_present()
         if first:
             ack_text = "我在呢，你说吧" if present else "Sunny还没来，我先记下来"
-            if in_quiet_hours():
+            if silent_now():
                 # No sound: bubble + tray flash only (UI handles both).
                 self.emit("say", ack_text)
                 self.emit("quiet_wake", "")
-                log("quiet hours: silent wake ack")
+                log("silent mode: silent wake ack")
             else:
                 ack = os.path.join(BASE, "voice",
                                    "wake-ack.mp3" if present else "wake-ack-away.mp3")

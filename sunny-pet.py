@@ -1,11 +1,11 @@
-import os, sys, json, time, math, random, queue, threading, ctypes, subprocess
+import os, sys, json, time, math, random, queue, threading, ctypes
 import tkinter as tk
 BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(BASE, "libs"))
 from PIL import Image, ImageTk, ImageSequence, ImageDraw, ImageEnhance, \
     ImageChops
 
-VERSION = "3.3"
+VERSION = "3.4"
 FLAG = os.path.join(BASE, "active.flag")
 FLAG_TTL = 60          # seconds; ssh helper refreshes every 30s while connected
 POLL_MS = 1000         # presence poll (cheap file stat); v3.3: 2 s -> 1 s
@@ -18,13 +18,14 @@ KEY = "#ff00ff"        # chroma key for window transparency (v3.3 fix)
 KEY_RGB = (255, 0, 255)
 
 cfg = {"x": None, "y": None, "size": 320, "version": VERSION, "voice": True,
-       "quiet_hours": ["23:00", "07:00"], "mic_device": None}
+       "sound": False, "quiet_hours": ["23:00", "07:00"], "mic_device": None}
 try:
     cfg.update(json.load(open(CFG, encoding="utf-8")))
 except Exception:
     pass
 cfg.setdefault("quiet_hours", ["23:00", "07:00"])
 cfg.setdefault("mic_device", None)
+cfg.setdefault("sound", False)   # v3.4: sound off unless Jack turns it on
 cfg["version"] = VERSION
 
 # ---------------------------------------------------------------- GIF mode
@@ -81,57 +82,6 @@ def _flag_fresh():
         return time.time() - os.path.getmtime(FLAG) < FLAG_TTL
     except Exception:
         return False
-
-# --------------------------------- real reachability probe (2026-12-13)
-# Display presence used to be active.flag alone. That flag is refreshed
-# as a side effect of ANY ssh/scp connection from Sunny's side (the
-# voice-inbox hook polls every 20 s), so the pet showed Sunny "present"
-# through the whole 2026-12-13 main-chat outage: the flag proves a
-# connection happened, not that Sunny is reachable from this machine.
-# The pet now ALSO probes Sunny's VM itself over the tailnet; the
-# DISPLAYED presence requires flag-fresh AND probe-alive. Thresholds are
-# constants: probe every PROBE_INTERVAL_SEC, declare the VM unreachable
-# after PROBE_FAIL_THRESHOLD_SEC without a success, recover at once on
-# the first success. Display only: pet_voice_engine keeps its own
-# flag-only check for wake/queue decisions, unchanged.
-VM_HOST = "100.95.38.127"        # Sunny's VM (tailnet device "muse")
-PROBE_INTERVAL_SEC = 30
-PROBE_FAIL_THRESHOLD_SEC = 150   # ~2.5 min of failed probes -> away
-PROBE_PING_TIMEOUT_MS = 2000
-_probe_state = {"last_ok": time.time(), "started": False}
-
-
-def _probe_once():
-    try:
-        r = subprocess.run(
-            ["ping", "-n", "2", "-w", str(PROBE_PING_TIMEOUT_MS), VM_HOST],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=PROBE_PING_TIMEOUT_MS / 1000.0 * 2 + 3,
-            creationflags=0x08000000)  # CREATE_NO_WINDOW: no console flash
-        return r.returncode == 0 and b"TTL=" in (r.stdout or b"")
-    except Exception:
-        return False
-
-
-def _probe_loop():
-    while True:
-        if _probe_once():
-            _probe_state["last_ok"] = time.time()
-        time.sleep(PROBE_INTERVAL_SEC)
-
-
-def _vm_reachable():
-    if not _probe_state["started"]:
-        _probe_state["started"] = True
-        threading.Thread(target=_probe_loop, daemon=True).start()
-    return time.time() - _probe_state["last_ok"] <= PROBE_FAIL_THRESHOLD_SEC
-
-
-def _display_present():
-    """What the pet SHOWS as Sunny being here: flag fresh AND VM probed
-    reachable from this machine. (The voice engine's own presence check
-    for wake/queue behaviour is separate and stays flag-only.)"""
-    return _flag_fresh() and _vm_reachable()
 
 def to_gray(img):
     """Desaturated, slightly dimmed copy of a sprite (alpha preserved).
@@ -233,7 +183,7 @@ class Layered:
         self.gray = {k: to_gray(v) for k, v in self.pil.items()}
         self._photos = {}
         self.n_phases = len(phases)
-        self.present = _display_present()
+        self.present = _flag_fresh()
         self.fade = 1.0 if self.present else 0.0
         self.size = (w, h)
         self.phase = 0
@@ -377,6 +327,9 @@ def save():
         pass
 
 def play(name):
+    if not cfg.get("sound", False):
+        return    # v3.4: sound switch off (default) — stay silent,
+                  # bubbles and expressions still show as usual
     try:
         path = os.path.join(BASE, "voice", name)
         ctypes.windll.winmm.mciSendStringW('close petvoice', None, 0, None)
@@ -409,7 +362,10 @@ def show_transcript(text):
     root.after(4000, lambda: None if state["bubble_hold"] else set_bubble(""))
 
 def sunny_active():
-    return _display_present()
+    try:
+        return time.time() - os.path.getmtime(FLAG) < FLAG_TTL
+    except Exception:
+        return False
 
 def busy():
     return state["active"] or state["voice"] in (
@@ -659,6 +615,7 @@ def tray_snapshot():
         pass
     qh = cfg.get("quiet_hours") or ["23:00", "07:00"]
     return {"hidden": state["hidden"], "voice": bool(cfg.get("voice", True)),
+            "sound": bool(cfg.get("sound", False)),
             "mic_device": cfg.get("mic_device"),
             "devices": state["devices"], "default_in": state["default_in"],
             "size": cfg["size"], "quiet_str": "%s-%s" % (qh[0], qh[1])}
@@ -694,6 +651,7 @@ def _tray_actions():
     return {
         "toggle_show": lambda: ui_cmds.put(("toggle_show", None)),
         "toggle_voice": lambda: ui_cmds.put(("toggle_voice", None)),
+        "toggle_sound": lambda: ui_cmds.put(("toggle_sound", None)),
         "mic_select": lambda idx: ui_cmds.put(("mic", idx)),
         "set_size": lambda v: ui_cmds.put(("size", v)),
         "quit": lambda: ui_cmds.put(("quit", None)),
@@ -724,6 +682,10 @@ def drain_ui_cmds():
                     start_engine()
                 else:
                     stop_engine()
+                rebuild_tray()
+            elif cmd == "toggle_sound":
+                cfg["sound"] = not cfg.get("sound", False)
+                save()          # engine reads config fresh: live at once
                 rebuild_tray()
             elif cmd == "mic":
                 cfg["mic_device"] = val
